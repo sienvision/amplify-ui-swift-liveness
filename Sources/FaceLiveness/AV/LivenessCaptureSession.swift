@@ -71,23 +71,35 @@ class LivenessCaptureSession {
         }
     }
 
+    /// Tears the session down on `configurationQueue`, never on the caller's thread.
+    ///
+    /// `AVCaptureSession.stopRunning()` and `removeInput(_:)` block until the capture graph
+    /// has shut down, which can take seconds. Callers run on the main queue (timeout,
+    /// view resignation, close), so doing it inline froze the UI until iOS's watchdog
+    /// killed the app. The queue is serial and `startSession()` uses it too, so a session
+    /// configured afterwards only starts once this one has fully stopped.
     func stopRunning() {
         guard let session = captureSession else { return }
-        defer {
-            captureSession = nil
-        }
+        captureSession = nil
 
-        if session.isRunning {
-            session.stopRunning()
-        }
+        configurationQueue.async {
+            if session.isRunning {
+                session.stopRunning()
+            }
 
-        for input in session.inputs {
-            session.removeInput(input)
+            for input in session.inputs {
+                session.removeInput(input)
+            }
+
+            for output in session.outputs {
+                session.removeOutput(output)
+            }
         }
-        
-        for output in session.outputs {
-            session.removeOutput(output)
-        }
+    }
+
+    /// Blocks until queued session work has run. Tests only.
+    func waitForConfigurationQueue() {
+        configurationQueue.sync {}
     }
 
     private func teardownExistingSession(input: AVCaptureDeviceInput) {
